@@ -2550,13 +2550,14 @@ local DANCE_DATA = table.concat({
     danceMusic.Parent = torso
 
     local danceStart = 0
+    local visit = {busy = false, look = nil} -- гость KITI
     local function stopDance()
         dancing = false
         danceMusic:Stop()
     end
 
     local function startDance()
-        if dancing or npc.Parent ~= workspace then return end
+        if dancing or visit.busy or npc.Parent ~= workspace then return end
         dancing = true
         danceStart = os.clock()
         local ok, err = pcall(function()
@@ -2741,11 +2742,20 @@ local DANCE_DATA = table.concat({
 
         local talking = t < talkUntil
 
+        -- пришёл KITI: резко поворачиваемся и смотрим ему в глаза
+        local stare = visit.look
+        if stare then
+            local d = stare - NPC_POS
+            wantYaw = math.atan2(-d.X, -d.Z)
+            waveUntil, nextWave, talking = 0, t + 6, false
+        end
+
         -- тело поворачивается медленно, голова быстрее
-        bodyYaw += wrap(wantYaw - bodyYaw) * math.min(1, dt * 3)
+        bodyYaw += wrap(wantYaw - bodyYaw) * math.min(1, dt * (stare and 18 or 3))
         local wantHead = near and math.clamp(wrap(wantYaw - bodyYaw), -0.7, 0.7)
             or math.sin(t * 0.6) * 0.45
-        headYaw += (wantHead - headYaw) * math.min(1, dt * 7)
+        if stare then wantHead = 0 end
+        headYaw += (wantHead - headYaw) * math.min(1, dt * (stare and 20 or 7))
 
         -- руки (в сторону, вперёд, локоть)
         local wantL = 0.15 + math.sin(t * 2) * 0.05
@@ -2772,6 +2782,7 @@ local DANCE_DATA = table.concat({
         hop += math.sin(t * 2) * 0.03
         local nod = talking and math.sin(t * 7) * 0.08 or 0
         local tilt = math.sin(t * 1.3) * 0.04
+        if stare then nod, tilt, hop = -0.4, 0, 0 end -- смотрит вниз на свина
 
         local pose = {
             0, 0, headYaw, 0,
@@ -3210,7 +3221,7 @@ local DANCE_DATA = table.concat({
         end)
 
         -- ---------- наряды и вопросы ----------
-        local outfitsBtn = button(npcPage, 10, 38, 180, 32, "👕 Outfits", C.BgBtn)
+        local outfitsBtn = button(npcPage, 10, 38, 87, 32, "👕 Outfits", C.BgBtn)
 
         local askPanel = Instance.new("Frame")
         askPanel.BackgroundTransparency = 1
@@ -3228,7 +3239,7 @@ local DANCE_DATA = table.concat({
         outfitsBtn.Activated:Connect(function()
             outfitPanel.Visible = not outfitPanel.Visible
             askPanel.Visible = not outfitPanel.Visible
-            outfitsBtn.Text = outfitPanel.Visible and "↩ Назад к вопросам" or "👕 Outfits"
+            outfitsBtn.Text = outfitPanel.Visible and "↩ Назад" or "👕 Outfits"
             playToggleSound(outfitPanel.Visible)
         end)
 
@@ -3345,6 +3356,252 @@ local DANCE_DATA = table.concat({
             if enterPressed then askFromMenu() end
         end)
     end
+
+
+    -- ---------- В ГОСТИ ЗАХОДИТ СВИН KITI ----------
+    -- в случайный момент приходит к NPC, смотрит ему в глаза, играет музыка и уходит
+    ;(function()
+        local WAIT_FIRST  = {20, 40}   -- сек до первого прихода
+        local WAIT_NEXT   = {90, 240}  -- сек между приходами
+        local SPEED       = 4          -- шаг свина
+        local WALK        = 16         -- сколько идти до NPC
+        local MUSIC_AFTER = 3          -- сек гляделок до музыки
+        local MUSIC_TIME  = 25         -- сек музыки до ухода
+
+        local ground = NPC_POS.Y - 3
+        local stopAt = Vector3.new(NPC_POS.X, ground, NPC_POS.Z - 3.6) -- перед NPC
+        local startAt = stopAt + V(WALK, 0, 0)
+
+        local pink, dpink = RGB(245, 155, 170), RGB(215, 105, 130)
+        local snoutC, hoof = RGB(255, 190, 200), RGB(110, 65, 70)
+        local scarf = RGB(40, 160, 90)
+
+        local model, list, headPart
+
+        -- kind: "Block", "Ball"
+        local function add(group, kind, size, offset, color, rot)
+            local p = Instance.new("Part")
+            p.Name = "PigPart"
+            p.Anchored = true
+            p.CanCollide, p.CanTouch, p.CanQuery = false, false, false
+            p.Color = color
+            p.Material = Enum.Material.SmoothPlastic
+            if kind == "Ball" then
+                local m = Instance.new("SpecialMesh")
+                m.MeshType = Enum.MeshType.Sphere
+                m.Parent = p
+            end
+            p.Size = size
+            p.Parent = model
+            list[#list + 1] = {part = p, group = group,
+                               cf = CFrame.new(offset) * (rot or CFrame.identity)}
+            return p
+        end
+
+        -- свой кубический свин; перед смотрит в -Z
+        local function build()
+            model = Instance.new("Model")
+            model.Name = "KitiPig"
+            list = {}
+
+            add("body", "Block", V(2.1, 1.8, 2.9), V(0, 0, 0), pink)
+            add("body", "Ball", V(2.0, 1.7, 0.8), V(0, 0, 1.45), pink)
+            -- шарфик
+            add("body", "Block", V(2.2, 0.35, 0.45), V(0, 0.55, -1.35), scarf)
+            add("body", "Block", V(0.4, 0.9, 0.2), V(0.6, 0.1, -1.62), scarf)
+            -- хвост колечком
+            for i = 0, 7 do
+                local a = i * 0.9
+                add("tail", "Ball", V(0.22, 0.22, 0.22),
+                    V(math.cos(a) * 0.28 - 0.28, math.sin(a) * 0.28, 0.1 + i * 0.06), dpink)
+            end
+
+            -- голова (центр вращения сзади, у шеи)
+            headPart = add("head", "Block", V(1.9, 1.8, 1.6), V(0, 0.1, -0.7), pink)
+            add("head", "Ball", V(1.05, 0.75, 0.6), V(0, -0.25, -1.6), snoutC)
+            for _, x in ipairs({-0.2, 0.2}) do
+                add("head", "Ball", V(0.16, 0.26, 0.1), V(x, -0.25, -1.91), hoof)
+            end
+            for _, x in ipairs({-0.48, 0.48}) do
+                add("head", "Ball", V(0.5, 0.58, 0.14), V(x, 0.36, -1.5), RGB(255, 255, 255))
+                add("head", "Ball", V(0.32, 0.4, 0.12), V(x * 0.94, 0.34, -1.58), RGB(25, 20, 30))
+                add("head", "Ball", V(0.11, 0.11, 0.08), V(x * 0.94 + 0.07, 0.44, -1.65), RGB(255, 255, 255))
+                add("head", "Ball", V(0.38, 0.22, 0.08), V(x * 1.4, -0.2, -1.51), RGB(255, 115, 140))
+            end
+            for _, side in ipairs({-1, 1}) do
+                add("head", "Ball", V(0.65, 0.9, 0.25), V(side * 0.85, 1.05, -0.65), dpink, A(0, 0, -side * 0.55))
+            end
+
+            -- ножки
+            for n, pos in ipairs({V(-0.65, 0, -0.95), V(0.65, 0, -0.95), V(-0.65, 0, 0.95), V(0.65, 0, 0.95)}) do
+                add("leg" .. n, "Block", V(0.62, 0.95, 0.62), V(0, -0.45, 0), pink)
+                add("leg" .. n, "Block", V(0.66, 0.28, 0.66), V(0, -0.98, 0), hoof)
+            end
+
+            local board = Instance.new("BillboardGui")
+            board.Size = UDim2.new(0, 120, 0, 30)
+            board.StudsOffset = V(0, 2.1, 0)
+            board.AlwaysOnTop = true
+            board.MaxDistance = 150
+            board.Parent = headPart
+
+            local tag = Instance.new("TextLabel")
+            tag.Size = UDim2.new(1, 0, 1, 0)
+            tag.BackgroundTransparency = 1
+            tag.Text = "KITI"
+            tag.TextColor3 = RGB(255, 140, 190)
+            tag.TextStrokeTransparency = 0
+            tag.TextSize = 22
+            tag.Font = Enum.Font.GothamBold
+            tag.Parent = board
+
+            model.Parent = workspace
+        end
+
+        -- ставит свина: поворот тела, поворот и наклон головы, качание ног
+        local function pose(pos, yaw, headTurn, headPitch, swing, bob, fade)
+            local root = CFrame.new(pos + V(0, 2.02 + bob, 0)) * A(0, yaw, 0)
+            local frames = {
+                body = root,
+                head = root * CFrame.new(0, 0.55, -1.25) * A(0, headTurn, 0) * A(headPitch, 0, 0),
+                tail = root * CFrame.new(0, 0.35, 1.85) * A(0, 0, math.sin(os.clock() * 8) * 0.3),
+            }
+            local legs = {V(-0.65, -0.9, -0.95), V(0.65, -0.9, -0.95), V(-0.65, -0.9, 0.95), V(0.65, -0.9, 0.95)}
+            for n, hip in ipairs(legs) do
+                local dir = (n == 1 or n == 4) and 1 or -1
+                frames["leg" .. n] = root * CFrame.new(hip) * A(swing * dir, 0, 0)
+            end
+            for _, item in ipairs(list) do
+                item.part.CFrame = frames[item.group] * item.cf
+                item.part.Transparency = fade
+            end
+        end
+
+        local song = Instance.new("Sound")
+        song.Name = "KitiSong"
+        song.Volume = 1
+        song.RollOffMaxDistance = 200
+        song.Looped = false
+
+        local function playSong()
+            local ok, err = pcall(function()
+                if KITI_ID ~= "" then
+                    song.SoundId = KITI_ID
+                else
+                    song.SoundId = getcustomasset(KITI_FILE)
+                end
+            end)
+            if not ok then
+                warn("[KITI] Музыка не загрузилась: " .. tostring(err))
+                return
+            end
+            song.Parent = headPart
+            song.TimePosition = 0
+            song:Play()
+        end
+
+        local conn
+
+        local function finish()
+            if conn then conn:Disconnect() conn = nil end
+            song:Stop()
+            song.Parent = nil
+            if model then model:Destroy() model = nil end
+            visit.busy, visit.look = false, nil
+        end
+
+        local function start()
+            if visit.busy or npc.Parent ~= workspace then return end
+            visit.busy = true
+            stopDance()
+            build()
+
+            local walkTime = WALK / SPEED
+            local stare = walkTime + 0.7                    -- резко поворачивает голову
+            local musicAt = stare + MUSIC_AFTER
+            local leave = musicAt + MUSIC_TIME
+            local gone = leave + 0.8 + walkTime
+            local time, played = 0, false
+            -- голова свина: к NPC и вверх, в глаза
+            local TURN, UP = math.pi / 2, 0.55
+
+            local function step(dt)
+                if not model then return end
+                if npc.Parent ~= workspace or not model.Parent then finish() return end
+                time = time + dt
+
+                if time < walkTime then
+                    -- идёт к NPC
+                    local k = time / walkTime
+                    local swing = math.sin(time * 9) * 0.6
+                    pose(startAt:Lerp(stopAt, k), math.pi / 2, 0, 0, swing,
+                         math.abs(math.cos(time * 9)) * 0.12, math.max(0, 1 - time / 0.6))
+                elseif time < leave then
+                    -- гляделки: поворот за долю секунды
+                    local snap = math.clamp((time - stare) / 0.12, 0, 1)
+                    if time >= stare then visit.look = stopAt end
+                    local bob = 0
+                    if played then bob = math.abs(math.sin((time - musicAt) * 6)) * 0.08 end
+                    pose(stopAt, math.pi / 2, TURN * snap, UP * snap, 0, bob, 0)
+                    if not played and time >= musicAt then
+                        played = true
+                        playSong()
+                    end
+                else
+                    -- уходит туда, откуда пришёл
+                    song:Stop()
+                    visit.look = nil
+                    local t = time - leave
+                    if t < 0.8 then
+                        local k = t / 0.8
+                        pose(stopAt, math.pi / 2 - math.pi * k, TURN * (1 - k), UP * (1 - k),
+                             math.sin(t * 12) * 0.3, 0, 0)
+                    else
+                        local k = math.min(1, (t - 0.8) / walkTime)
+                        pose(stopAt:Lerp(startAt, k), -math.pi / 2, 0, 0, math.sin(t * 9) * 0.6,
+                             math.abs(math.cos(t * 9)) * 0.12, math.clamp((k - 0.85) / 0.15, 0, 1))
+                    end
+                    if time >= gone then finish() end
+                end
+            end
+
+            pose(startAt, math.pi / 2, 0, 0, 0, 0, 1)
+            conn = RunService.Heartbeat:Connect(step)
+        end
+
+        -- приходит сам в случайные моменты
+        local nextAt = os.clock() + math.random(WAIT_FIRST[1], WAIT_FIRST[2])
+        local timer
+        timer = RunService.Heartbeat:Connect(function()
+            if visit.busy then
+                nextAt = os.clock() + math.random(WAIT_NEXT[1], WAIT_NEXT[2])
+            elseif os.clock() >= nextAt then
+                if dancing or npc.Parent ~= workspace then
+                    nextAt = os.clock() + 15
+                else
+                    start()
+                end
+            end
+        end)
+
+        -- кнопка на вкладке NPC, чтобы не ждать (стекло добавится в конце скрипта)
+        local button = Instance.new("TextButton")
+        button.Name = "KitiButton"
+        button.Size = UDim2.new(0, 87, 0, 32)
+        button.Position = UDim2.new(0, 103, 0, 38)
+        button.BackgroundColor3 = C.BgBtn
+        button.BorderSizePixel = 0
+        button.Text = "🐷 Позвать KITI"
+        button.TextColor3 = C.White
+        button.TextSize = 11
+        button.TextWrapped = true
+        button.Font = Enum.Font.Roboto
+        button.Parent = npcPage
+        button.Activated:Connect(function()
+            playToggleSound(true)
+            start()
+        end)
+    end)()
 
 end)()
 
