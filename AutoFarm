@@ -2026,7 +2026,7 @@ local DANCE_DATA = table.concat({
     local player = Players.LocalPlayer
     local playerGui = player:WaitForChild("PlayerGui")
 
-    local NPC_POS = Vector3.new(-381, 23, 410) -- центр туловища
+    local NPC_POS = Vector3.new(-368, 24, 488) -- центр туловища
     local NPC_NAME = "Эксперт MM2"
     local TALK_DISTANCE = 12
 
