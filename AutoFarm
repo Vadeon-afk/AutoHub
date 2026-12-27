@@ -27,6 +27,7 @@ local safeStart  = false
 local safeEndAt, safeOrigin
 local SAFE_TIME  = 10 -- сек: сидим внизу
 local lastFarmTp = 0  -- когда фарм сам телепортировал персонажа
+local TP_DELAY, lastTpCoin = 2, 0 -- пауза между монетами в режиме TP, сек
 local SAFE_DEPTH = 18 -- studs вниз
 
 local STAND_HEIGHT   = 2.8
@@ -652,31 +653,27 @@ RunService.Heartbeat:Connect(function(dt)
         coinStartPos = nil
     end
 
-    -- ===== TELEPORT =====
+    -- ===== TELEPORT: ОДНА МОНЕТА РАЗ В 2 СЕКУНДЫ =====
     if currentMode == "Teleport" then
         if flightActive then stopFlight() end
+        if os.clock() - lastTpCoin < TP_DELAY then return end
 
-        if currentTargetCoin and (doneCoins[currentTargetCoin]
-           or not currentTargetCoin.Parent) then
+        -- прошлую монету больше не трогаем: идём к следующей
+        if currentTargetCoin then
+            doneCoins[currentTargetCoin] = true
             currentTargetCoin = nil
         end
-        if not currentTargetCoin then
-            currentTargetCoin = getNearestCoin(root.Position)
-        end
-        if not currentTargetCoin then return end
+        local coin = getNearestCoin(root.Position)
+        if not coin then return end
+        currentTargetCoin = coin
 
-        local coin = currentTargetCoin
-        local targetPos = coin.Position
-
-        local dist = (targetPos - root.Position).Magnitude
-        if dist > 0.8 then
-            faceCoin(root, targetPos)
-            lastFarmTp = os.clock()
-            local rot = root.CFrame.Rotation
-            pcall(function()
-                char:PivotTo(CFrame.new(targetPos) * rot)
-            end)
-        end
+        faceCoin(root, coin.Position)
+        lastTpCoin = os.clock()
+        lastFarmTp = lastTpCoin
+        local rot = root.CFrame.Rotation
+        pcall(function()
+            char:PivotTo(CFrame.new(coin.Position) * rot)
+        end)
         return
     end
 
@@ -989,7 +986,7 @@ startBtn.Parent = main
 mkCorner(startBtn, 8)
 
 local modeDescText = {
-    Teleport    = "⚡ Мгновенный телепорт к монете",
+    Teleport    = "⚡ Телепорт: 1 монета в 2 секунды",
     Underground = "🕳 Под карту → прямо в монету",
     Basic       = "🎯 Летит прямо в монету (в притык)",
     Walk        = "🚶 Идёт к монете пешком",
