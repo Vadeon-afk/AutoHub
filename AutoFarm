@@ -1562,7 +1562,7 @@ do
     end)
 end
 
-startBtn.Activated:Connect(function()
+local function toggleFarm()
     farming = not farming
     if farming then
         startBtn.Text = "⏸ STOP"
@@ -1579,7 +1579,11 @@ startBtn.Activated:Connect(function()
     end
     print(string.format("[MM2 v15.2] %s | %s | %d",
         farming and "ВКЛ" or "ВЫКЛ", currentMode, currentSpeed))
-end)
+end
+startBtn.Activated:Connect(toggleFarm)
+CONFIG.start = function() -- для AutoLoad: только включает, не выключает
+    if not farming then toggleFarm() end
+end
 
 -- ---------- ПЕРЕМЕЩЕНИЕ МЕНЮ ----------
 do
@@ -1802,13 +1806,28 @@ do
         local rows = {}
         local refresh
 
+        -- AutoLoad: имя конфига лежит в autoload.txt
+        local AUTO_FILE = DIR .. "/autoload.txt"
+        local function getAuto()
+            local ok, name = pcall(function()
+                if isfile(AUTO_FILE) then return readfile(AUTO_FILE) end
+            end)
+            return ok and name or ""
+        end
+        local function setAuto(name)
+            return (pcall(function()
+                ensureDir()
+                writefile(AUTO_FILE, name)
+            end))
+        end
+
         local function loadConfig(name)
             local ok, data = pcall(function()
                 return HttpService:JSONDecode(readfile(pathOf(name)))
             end)
             if not ok or type(data) ~= "table" then
                 status.Text = "Не получилось прочитать: " .. name
-                return
+                return false
             end
             CONFIG.quiet = true
             -- по порядку, чтобы всё применилось правильно
@@ -1823,6 +1842,7 @@ do
             nameBox.Text = name
             status.Text = "✅ Загружен: " .. name
             playToggleSound(true)
+            return true
         end
 
         local function styled(o)
@@ -1846,11 +1866,25 @@ do
             table.sort(names)
             for i, name in ipairs(names) do
                 local y = 4 + (i - 1) * 32
-                local open = make("TextButton", list, 4, y, 140, 28, C.BgBtn)
+                local open = make("TextButton", list, 4, y, 94, 28, C.BgBtn)
                 label(open, name, 12)
                 open.TextTruncate = Enum.TextTruncate.AtEnd
                 styled(open)
-                local remove = make("TextButton", list, 148, y, 28, 28, C.BgBtn)
+                local isAuto = getAuto() == name
+                local auto = make("TextButton", list, 101, y, 48, 28, isAuto and C.Green or C.BgBtn)
+                label(auto, "AutoLoad", 9)
+                styled(auto)
+                auto.Activated:Connect(function()
+                    local enable = getAuto() ~= name
+                    if not setAuto(enable and name or "") then
+                        status.Text = "Не получилось сохранить AutoLoad"
+                        return
+                    end
+                    status.Text = enable and ("AutoLoad: " .. name .. " включится при запуске") or "AutoLoad выключен"
+                    playToggleSound(enable)
+                    refresh()
+                end)
+                local remove = make("TextButton", list, 152, y, 25, 28, C.BgBtn)
                 label(remove, "🗑", 12)
                 styled(remove)
                 open.Activated:Connect(function() loadConfig(name) end)
@@ -1867,11 +1901,13 @@ do
                         return
                     end
                     local done = pcall(delfile, pathOf(name))
+                    if done and getAuto() == name then setAuto("") end
                     status.Text = done and ("Удалён: " .. name) or "Не получилось удалить"
                     playToggleSound(false)
                     refresh()
                 end)
                 rows[#rows + 1] = open
+                rows[#rows + 1] = auto
                 rows[#rows + 1] = remove
             end
             list.CanvasSize = UDim2.new(0, 0, 0, 8 + #names * 32)
@@ -2023,6 +2059,20 @@ do
         hubTabBtn.Activated:Connect(reloadHub)
 
         refresh()
+
+        -- вызывается в конце скрипта, когда все настройки уже созданы
+        CONFIG.autoload = function()
+            local name = getAuto()
+            if name == "" then return end
+            local exists = false
+            pcall(function() exists = isfile(pathOf(name)) end)
+            if not exists then return end
+            CONFIG.quiet = true
+            if loadConfig(name) then
+                status.Text = "✅ AutoLoad: " .. name .. " + START"
+                CONFIG.start()
+            end
+        end
     end)()
 
     -- ---------- ВКЛАДКА VALUES: цены оружия в окне трейда ----------
@@ -5471,3 +5521,13 @@ do
         end
     end
 end
+
+-- ---------- AUTOLOAD КОНФИГА ----------
+task.spawn(function()
+    -- ждём, пока появятся настройки NPC (не дольше ~10 секунд)
+    for _ = 1, 100 do
+        if CONFIG.items.npc and CONFIG.items.outfit then break end
+        task.wait(0.1)
+    end
+    if CONFIG.autoload then CONFIG.autoload() end
+end)
